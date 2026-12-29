@@ -1,41 +1,50 @@
- GetMyServ – Request a Quote
+# GetMyServ – Request a Quote
 
-A responsive Request a Quote application built as a full-stack assessment project. Users can create service requests, view existing requests, and track the number of quotes received.
+A responsive full-stack Request a Quote application built as part of a Junior Full Stack Developer assessment.
 
- Features
+Users can create service requests, view existing requests, filter by category, submit quotes, and track the number of quotes received for each request.
+
+## Live Demo
+
+- **Frontend:** https://getmyserv.vercel.app/
+- **Backend API:** https://getmyserv-7qr5.onrender.com/
+- **GitHub:** https://github.com/muhammedsuhail11/getmyserv
+
+## Features
 
 - Create new service requests.
 - View all service requests.
 - Filter requests by category through the API.
-- Display budget in AED.
+- Display budgets in AED.
 - Display the number of quotes for each request.
 - Submit and retrieve quotes through REST API endpoints.
+- Update request status.
 - Server-side input validation with clear error messages.
 - Responsive dashboard for desktop and mobile devices.
 
-Technology Stack
+## Technology Stack
 
-Frontend
-- Next.js 
+**Frontend**
+- Next.js
 - React
 - TypeScript
 - Tailwind CSS
 
-Backend
+**Backend**
 - Node.js
 - Express.js
 - JavaScript
 - Prisma ORM
 - Zod validation
 
-Database
+**Database**
 - PostgreSQL
 
-Testing
+**Testing**
 - Jest
 - Supertest
 
-Project Structure
+## Project Structure
 
 ```text
 getmyserv/
@@ -55,75 +64,93 @@ getmyserv/
 └── README.md
 ```
 
-Getting Started
+## Getting Started
 
-Prerequisites
+### Prerequisites
 
 - Node.js
 - npm
 - PostgreSQL
 
-1. Clone the repository
+### 1. Clone the Repository
 
 ```bash
-git clone YOUR_GITHUB_REPOSITORY_URL
+git clone https://github.com/muhammedsuhail11/getmyserv.git
 cd getmyserv
 ```
 
-2. Backend Setup
+### 2. Backend Setup
 
 ```bash
 cd backend
 npm install
 ```
 
-Create a `.env` file inside the backend directory:
+Create a `.env` file inside the `backend` directory:
 
 ```env
 DATABASE_URL="YOUR_POSTGRESQL_CONNECTION_URL"
 PORT=5003
 ```
 
-Run database migrations:
+Run database migrations and generate Prisma Client:
 
 ```bash
 npx prisma migrate deploy
 npx prisma generate
 ```
 
-Start the backend server:
+Start the backend:
 
 ```bash
-npm run dev
+npm start
 ```
 
-The backend runs at `http://localhost:5003`.
+The backend runs at:
 
-3. Frontend Setup
+`http://localhost:5003`
+
+### 3. Frontend Setup
 
 Open another terminal:
 
 ```bash
-cd frontend
+cd getmyserv/frontend
 npm install
+```
+
+Create a `.env.local` file inside the `frontend` directory:
+
+```env
+NEXT_PUBLIC_API_URL=http://localhost:5003
+```
+
+Start the frontend:
+
+```bash
 npm run dev
 ```
 
-Open `http://localhost:3000` in your browser.
+Open:
 
-API Endpoints
+`http://localhost:3000`
+
+## API Endpoints
 
 | Method | Endpoint | Description |
 |---|---|---|
+| GET | `/` | API health check |
 | GET | `/api/requests` | List all requests |
 | GET | `/api/requests?category=Technology` | Filter requests by category |
 | POST | `/api/requests` | Create a request |
-| GET | `/api/requests/:requestId/quotes` | Get quotes for a request |
+| PATCH | `/api/requests/:requestId/status` | Update request status |
+| GET | `/api/requests/:requestId/quotes` | Retrieve quotes |
 | POST | `/api/requests/:requestId/quotes` | Submit a quote |
 
-Database Models
+## Database Models
 
-Request**
+### Request
+
 - id
 - title
 - description
@@ -134,7 +161,7 @@ Request**
 - createdAt
 - updatedAt
 
-Quote
+### Quote
 
 - id
 - provider
@@ -143,9 +170,9 @@ Quote
 - requestId
 - createdAt
 
-Each request can have multiple quotes. The API returns the quote count for every request.
+Each request can have multiple quotes. The API returns the number of quotes associated with each request.
 
-Automated Tests
+## Automated Tests
 
 Run the backend tests:
 
@@ -154,15 +181,20 @@ cd backend
 npm test
 ```
 
-The tests cover:
-- Creating a request.
-- Rejecting invalid request data.
-- Retrieving requests with quote counts.
+The automated tests cover:
 
-AI Usage Disclosure
+1. Creating a service request successfully.
+2. Rejecting invalid request data.
+3. Retrieving requests with quote counts.
 
-AI tools were used as development assistance for troubleshooting, understanding implementation approaches, and improving the project. The code was reviewed and tested during development.
+**Test result:** 3 tests passed.
 
- Developer
+## AI Usage Disclosure
 
-Muhammed Suhail
+AI tools were used as development assistance for troubleshooting, understanding implementation approaches, reviewing code, and improving the project. The implementation was tested during development, and I am prepared to explain the technical decisions and functionality.
+
+## Developer
+
+**Muhammed Suhail**
+
+GitHub: https://github.com/muhammedsuhail11
