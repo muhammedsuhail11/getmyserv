@@ -4,7 +4,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 
 const API_URL =
-  process.env.NEXT_PUBLIC_API_URL || "http://localhost:5003";
+  process.env.NEXT_PUBLIC_API_URL || "https://getmyserv-7qr5.onrender.com";
 
 const categories = [
   "Technology",
@@ -65,12 +65,19 @@ type RequestForm = {
   city: string;
 };
 
+type QuoteForm = {
+  provider: string;
+  amount: string;
+  message: string;
+};
+
 type RequestTableProps = {
   requests: ServiceRequest[];
   loading: boolean;
   statusStyle: (status: string) => string;
   handleStatusChange: (id: number, status: string) => Promise<void>;
   updatingId: number | null;
+  onQuoteClick: (request: ServiceRequest) => void;
   title: string;
   subtitle: string;
 };
@@ -104,16 +111,23 @@ function formatRequest(item: RequestApiItem): ServiceRequest {
 export default function Home() {
   const [requests, setRequests] = useState<ServiceRequest[]>([]);
   const [quotes, setQuotes] = useState<ServiceQuote[]>([]);
+
   const [activePage, setActivePage] = useState<
     "Dashboard" | "My Requests" | "Quotes"
   >("Dashboard");
 
   const [filter, setFilter] = useState("All");
   const [showForm, setShowForm] = useState(false);
+  const [showQuoteForm, setShowQuoteForm] = useState(false);
+
+  const [selectedRequest, setSelectedRequest] =
+    useState<ServiceRequest | null>(null);
+
   const [search, setSearch] = useState("");
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
+  const [quoteSubmitting, setQuoteSubmitting] = useState(false);
   const [updatingId, setUpdatingId] = useState<number | null>(null);
 
   const [form, setForm] = useState<RequestForm>({
@@ -122,6 +136,12 @@ export default function Home() {
     category: "Technology",
     budget: "",
     city: "",
+  });
+
+  const [quoteForm, setQuoteForm] = useState<QuoteForm>({
+    provider: "",
+    amount: "",
+    message: "",
   });
 
   const fetchRequests = useCallback(async () => {
@@ -150,7 +170,8 @@ export default function Home() {
 
             if (!quoteResponse.ok) return [];
 
-            const quoteData: QuoteApiItem[] = await quoteResponse.json();
+            const quoteData: QuoteApiItem[] =
+              await quoteResponse.json();
 
             return quoteData.map((quote) => ({
               ...quote,
@@ -221,9 +242,7 @@ export default function Home() {
 
       setRequests((previous) =>
         previous.map((request) =>
-          request.id === id
-            ? { ...request, status }
-            : request
+          request.id === id ? { ...request, status } : request
         )
       );
     } catch (err: unknown) {
@@ -237,9 +256,7 @@ export default function Home() {
     }
   }
 
-  async function handleSubmit(
-    e: React.FormEvent<HTMLFormElement>
-  ) {
+  async function handleSubmit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
     setError("");
 
@@ -283,7 +300,9 @@ export default function Home() {
 
       if (!response.ok) {
         throw new Error(
-          data.errors?.map((item: { message: string }) => item.message).join(", ") ||
+          data.errors
+            ?.map((item: { message: string }) => item.message)
+            .join(", ") ||
             data.message ||
             "Failed to create request."
         );
@@ -309,6 +328,86 @@ export default function Home() {
       );
     } finally {
       setSubmitting(false);
+    }
+  }
+
+  function openQuoteForm(request: ServiceRequest) {
+    setSelectedRequest(request);
+    setQuoteForm({
+      provider: "",
+      amount: "",
+      message: "",
+    });
+    setError("");
+    setShowQuoteForm(true);
+  }
+
+  async function handleQuoteSubmit(
+    e: React.FormEvent<HTMLFormElement>
+  ) {
+    e.preventDefault();
+    setError("");
+
+    if (!selectedRequest) {
+      setError("Please select a service request.");
+      return;
+    }
+
+    if (
+      !quoteForm.provider.trim() ||
+      !quoteForm.amount ||
+      Number(quoteForm.amount) <= 0 ||
+      !Number.isFinite(Number(quoteForm.amount))
+    ) {
+      setError("Enter a valid provider name and quote amount.");
+      return;
+    }
+
+    try {
+      setQuoteSubmitting(true);
+
+      const response = await fetch(
+        `${API_URL}/api/requests/${selectedRequest.id}/quotes`,
+        {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({
+            provider: quoteForm.provider.trim(),
+            amount: Number(quoteForm.amount),
+            message: quoteForm.message.trim(),
+          }),
+        }
+      );
+
+      const data = await response.json();
+
+      if (!response.ok) {
+        throw new Error(
+          data.message || "Failed to submit quote."
+        );
+      }
+
+      setShowQuoteForm(false);
+      setSelectedRequest(null);
+
+      setQuoteForm({
+        provider: "",
+        amount: "",
+        message: "",
+      });
+
+      await fetchRequests();
+      setActivePage("Quotes");
+    } catch (err: unknown) {
+      setError(
+        err instanceof Error
+          ? err.message
+          : "Something went wrong while submitting the quote."
+      );
+    } finally {
+      setQuoteSubmitting(false);
     }
   }
 
@@ -444,6 +543,7 @@ export default function Home() {
               statusStyle={statusStyle}
               handleStatusChange={handleStatusChange}
               updatingId={updatingId}
+              onQuoteClick={openQuoteForm}
               title="Recent Requests"
               subtitle="Your latest service requests."
             />
@@ -503,6 +603,7 @@ export default function Home() {
               statusStyle={statusStyle}
               handleStatusChange={handleStatusChange}
               updatingId={updatingId}
+              onQuoteClick={openQuoteForm}
               title="My Requests"
               subtitle=""
             />
@@ -594,8 +695,8 @@ export default function Home() {
           </section>
         )}
 
-        {/* Error Message */}
-        {error && (
+        {/* General Error Message */}
+        {error && !showForm && !showQuoteForm && (
           <p className="mt-4 rounded-lg bg-red-50 p-3 text-sm text-red-600">
             {error}
           </p>
@@ -753,6 +854,134 @@ export default function Home() {
           </div>
         )}
 
+        {/* Submit Quote Modal */}
+        {showQuoteForm && selectedRequest && (
+          <div className="fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-slate-950/50 p-4">
+            <div className="w-full max-w-lg rounded-2xl bg-white p-6 shadow-2xl">
+              <div className="mb-6 flex items-center justify-between">
+                <div>
+                  <h3 className="text-xl font-bold text-slate-900">
+                    Submit a Quote
+                  </h3>
+
+                  <p className="mt-1 text-sm text-slate-500">
+                    Submit your quotation for {selectedRequest.title}.
+                  </p>
+                </div>
+
+                <button
+                  onClick={() => {
+                    setShowQuoteForm(false);
+                    setSelectedRequest(null);
+                    setError("");
+                  }}
+                  className="text-2xl text-slate-400 hover:text-slate-700"
+                  aria-label="Close quote form"
+                >
+                  ×
+                </button>
+              </div>
+
+              <form
+                onSubmit={handleQuoteSubmit}
+                className="space-y-4"
+              >
+                <div>
+                  <label className="mb-2 block text-sm font-medium">
+                    Provider Name
+                  </label>
+
+                  <input
+                    type="text"
+                    required
+                    minLength={2}
+                    placeholder="Enter provider or company name"
+                    value={quoteForm.provider}
+                    onChange={(e) =>
+                      setQuoteForm({
+                        ...quoteForm,
+                        provider: e.target.value,
+                      })
+                    }
+                    className="w-full rounded-xl border border-slate-200 px-4 py-3 text-sm outline-none focus:border-blue-500"
+                  />
+                </div>
+
+                <div>
+                  <label className="mb-2 block text-sm font-medium">
+                    Quote Amount (AED)
+                  </label>
+
+                  <input
+                    type="number"
+                    required
+                    min="0.01"
+                    step="0.01"
+                    placeholder="Enter your quotation amount"
+                    value={quoteForm.amount}
+                    onChange={(e) =>
+                      setQuoteForm({
+                        ...quoteForm,
+                        amount: e.target.value,
+                      })
+                    }
+                    className="w-full rounded-xl border border-slate-200 px-4 py-3 text-sm outline-none focus:border-blue-500"
+                  />
+                </div>
+
+                <div>
+                  <label className="mb-2 block text-sm font-medium">
+                    Message
+                  </label>
+
+                  <textarea
+                    rows={3}
+                    placeholder="Describe your offer, service details or timeline..."
+                    value={quoteForm.message}
+                    onChange={(e) =>
+                      setQuoteForm({
+                        ...quoteForm,
+                        message: e.target.value,
+                      })
+                    }
+                    className="w-full rounded-xl border border-slate-200 px-4 py-3 text-sm outline-none focus:border-blue-500"
+                  />
+                </div>
+
+                {error && (
+                  <p className="rounded-lg bg-red-50 p-3 text-sm text-red-600">
+                    {error}
+                  </p>
+                )}
+
+                <div className="flex gap-3 pt-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowQuoteForm(false);
+                      setSelectedRequest(null);
+                      setError("");
+                    }}
+                    className="flex-1 rounded-xl border border-slate-200 px-4 py-3 text-sm font-semibold hover:bg-slate-50"
+                  >
+                    Cancel
+                  </button>
+
+                  <button
+                    type="submit"
+                    disabled={quoteSubmitting}
+                    className="flex-1 rounded-xl bg-blue-600 px-4 py-3 text-sm font-semibold text-white hover:bg-blue-700 disabled:opacity-60"
+                  >
+                    {quoteSubmitting
+                      ? "Submitting..."
+                      : "Submit Quote"}
+                  </button>
+                </div>
+              </form>
+            </div>
+          </div>
+        )}
+
         <footer className="mt-8 text-center text-xs text-slate-400">
           © 2026 GetMyServ. All rights reserved.
         </footer>
@@ -767,6 +996,7 @@ function RequestTable({
   statusStyle,
   handleStatusChange,
   updatingId,
+  onQuoteClick,
   title,
   subtitle,
 }: RequestTableProps) {
@@ -785,7 +1015,7 @@ function RequestTable({
       </div>
 
       <div className="overflow-x-auto">
-        <table className="w-full min-w-[850px] text-left text-sm">
+        <table className="w-full min-w-[1000px] text-left text-sm">
           <thead className="bg-slate-50 text-xs uppercase tracking-wide text-slate-500">
             <tr>
               <th className="px-6 py-4">Request</th>
@@ -794,6 +1024,7 @@ function RequestTable({
               <th className="px-6 py-4">City</th>
               <th className="px-6 py-4">Quotes</th>
               <th className="px-6 py-4">Status</th>
+              <th className="px-6 py-4">Action</th>
             </tr>
           </thead>
 
@@ -801,7 +1032,7 @@ function RequestTable({
             {loading ? (
               <tr>
                 <td
-                  colSpan={6}
+                  colSpan={7}
                   className="px-6 py-12 text-center text-slate-500"
                 >
                   Loading requests...
@@ -810,7 +1041,7 @@ function RequestTable({
             ) : requests.length === 0 ? (
               <tr>
                 <td
-                  colSpan={6}
+                  colSpan={7}
                   className="px-6 py-12 text-center text-slate-500"
                 >
                   No requests found.
@@ -862,6 +1093,15 @@ function RequestTable({
                       <option value="Pending">Pending</option>
                       <option value="Closed">Closed</option>
                     </select>
+                  </td>
+
+                  <td className="px-6 py-5">
+                    <button
+                      onClick={() => onQuoteClick(request)}
+                      className="whitespace-nowrap rounded-lg bg-blue-600 px-4 py-2 text-xs font-semibold text-white transition hover:bg-blue-700"
+                    >
+                      Submit Quote
+                    </button>
                   </td>
                 </tr>
               ))
