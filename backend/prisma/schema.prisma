@@ -1,127 +1,33 @@
-
-const express = require("express");
-const cors = require("cors");
-const { PrismaClient } = require("@prisma/client");
-const { z } = require("zod");
-
-const app = express();
-const prisma = new PrismaClient();
-
-const PORT = process.env.PORT || 5003;
-
-// Middleware
-app.use(cors());
-app.use(express.json());
-
-// Request validation schema
-const requestSchema = z.object({
-  title: z.string().trim().min(3, "Title must be at least 3 characters"),
-  description: z
-    .string()
-    .trim()
-    .min(10, "Description must be at least 10 characters"),
-  category: z.string().trim().min(1, "Category is required"),
-  location: z.string().trim().min(2, "Location must be at least 2 characters"),
-  budget: z.number().positive("Budget must be greater than zero"),
-});
-
-// Health check
-app.get("/", (req, res) => {
-  res.json({
-    message: "GetMyServ API is running",
-    status: "success",
-  });
-});
-
-// Get all quote requests with optional category filtering
-app.get("/api/requests", async (req, res) => {
-  try {
-    const { category } = req.query;
-
-    const requests = await prisma.request.findMany({
-      where: category
-        ? {
-            category: {
-              equals: String(category),
-              mode: "insensitive",
-            },
-          }
-        : {},
-      include: {
-        _count: {
-          select: {
-            quotes: true,
-          },
-        },
-      },
-      orderBy: {
-        createdAt: "desc",
-      },
-    });
-
-    res.json(requests);
-  } catch (error) {
-    console.error("Fetch requests error:", error);
-
-    res.status(500).json({
-      message: "Failed to fetch requests",
-    });
-  }
-});
-
-// Create a new quote request
-app.post("/api/requests", async (req, res) => {
-  try {
-    const result = requestSchema.safeParse(req.body);
-
-    if (!result.success) {
-      return res.status(400).json({
-        message: "Validation failed",
-        errors: result.error.issues.map((issue) => ({
-          field: issue.path.join("."),
-          message: issue.message,
-        })),
-      });
-    }
-
-    const request = await prisma.request.create({
-      data: result.data,
-    });
-
-    res.status(201).json({
-      message: "Request created successfully",
-      request,
-    });
-  } catch (error) {
-    console.error("Create request error:", error);
-
-    res.status(500).json({
-      message: "Failed to create request",
-    });
-  }
-});
-
-// Handle unknown routes
-app.use((req, res) => {
-  res.status(404).json({
-    message: "Route not found",
-  });
-});
-
-// Handle unexpected errors
-app.use((err, req, res, next) => {
-  console.error("Server error:", err);
-
-  res.status(500).json({
-    message: "Internal server error",
-  });
-});
-
-// Start server only when executed directly
-if (require.main === module) {
-  app.listen(PORT, () => {
-    console.log(`GetMyServ API running on http://localhost:${PORT}`);
-  });
+generator client {
+  provider = "prisma-client-js"
 }
 
-module.exports = { app, prisma };
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model Request {
+  id          Int      @id @default(autoincrement())
+  title       String
+  description String
+  category    String
+  location    String
+  budget      Float
+  status      String   @default("OPEN")
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  quotes Quote[]
+}
+
+model Quote {
+  id        Int      @id @default(autoincrement())
+  provider  String
+  amount    Float
+  message   String?
+  createdAt DateTime @default(now())
+
+  requestId Int
+  request   Request @relation(fields: [requestId], references: [id], onDelete: Cascade)
+}
