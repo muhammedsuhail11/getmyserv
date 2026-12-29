@@ -317,7 +317,7 @@ export default function Home() {
               <tbody className="divide-y divide-slate-100">
                 {loading ? (
                   <tr>
-                    <td colSpan="6" className="px-6 py-12 text-center text-slate-500">
+                    <td colSpan={6} className="px-6 py-12 text-center text-slate-500">
                       Loading requests...
                     </td>
                   </tr>
@@ -362,7 +362,7 @@ export default function Home() {
                     {filteredRequests.length === 0 && (
                       <tr>
                         <td
-                          colSpan="6"
+                          colSpan={6}
                           className="px-6 py-12 text-center text-slate-500"
                         >
                           No requests found.
