@@ -1,9 +1,10 @@
 
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 
-const API_URL = "http://localhost:5003";
+const API_URL =
+  process.env.NEXT_PUBLIC_API_URL || "http://localhost:5003";
 
 const categories = [
   "Technology",
@@ -14,34 +15,108 @@ const categories = [
   "Other",
 ];
 
-function formatRequest(item) {
+type ServiceRequest = {
+  id: number;
+  title: string;
+  description: string;
+  category: string;
+  budget: number;
+  city: string;
+  quotes: number;
+  status: string;
+};
+
+type RequestApiItem = {
+  id: number;
+  title: string;
+  description: string;
+  category: string;
+  budget: number;
+  location: string;
+  status: string;
+  _count?: {
+    quotes: number;
+  };
+};
+
+type ServiceQuote = {
+  id: number;
+  provider: string;
+  amount: number;
+  message: string | null;
+  createdAt: string;
+  requestTitle: string;
+  requestId: number;
+};
+
+type QuoteApiItem = {
+  id: number;
+  provider: string;
+  amount: number;
+  message: string | null;
+  createdAt: string;
+};
+
+type RequestForm = {
+  title: string;
+  description: string;
+  category: string;
+  budget: string;
+  city: string;
+};
+
+type RequestTableProps = {
+  requests: ServiceRequest[];
+  loading: boolean;
+  statusStyle: (status: string) => string;
+  handleStatusChange: (id: number, status: string) => Promise<void>;
+  updatingId: number | null;
+  title: string;
+  subtitle: string;
+};
+
+type StatCardProps = {
+  title: string;
+  value: string | number;
+  icon: string;
+};
+
+function formatRequest(item: RequestApiItem): ServiceRequest {
   return {
     id: item.id,
     title: item.title,
     description: item.description,
     category: item.category,
-    budget: item.budget,
+    budget: Number(item.budget),
     city: item.location,
     quotes: item._count?.quotes ?? 0,
     status:
       item.status === "OPEN"
         ? "Open"
-        : item.status === "IN_PROGRESS"
-        ? "In Progress"
+        : item.status === "PENDING"
+        ? "Pending"
+        : item.status === "CLOSED"
+        ? "Closed"
         : item.status,
   };
 }
 
 export default function Home() {
-  const [requests, setRequests] = useState([]);
+  const [requests, setRequests] = useState<ServiceRequest[]>([]);
+  const [quotes, setQuotes] = useState<ServiceQuote[]>([]);
+  const [activePage, setActivePage] = useState<
+    "Dashboard" | "My Requests" | "Quotes"
+  >("Dashboard");
+
   const [filter, setFilter] = useState("All");
   const [showForm, setShowForm] = useState(false);
   const [search, setSearch] = useState("");
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
+  const [updatingId, setUpdatingId] = useState<number | null>(null);
 
-  const [form, setForm] = useState({
+  const [form, setForm] = useState<RequestForm>({
     title: "",
     description: "",
     category: "Technology",
@@ -49,34 +124,59 @@ export default function Home() {
     city: "",
   });
 
-  // Fetch requests from the backend
-  useEffect(() => {
-    async function fetchRequests() {
-      try {
-        setLoading(true);
+  const fetchRequests = useCallback(async () => {
+    try {
+      setLoading(true);
+      setError("");
 
-        const response = await fetch(`${API_URL}/api/requests`);
+      const response = await fetch(`${API_URL}/api/requests`);
 
-        if (!response.ok) {
-          throw new Error("Failed to load requests.");
-        }
-
-        const data = await response.json();
-
-        setRequests(data.map(formatRequest));
-      } catch (err) {
-        setError(
-          "Unable to connect to the server. Please check that the backend is running."
-        );
-      } finally {
-        setLoading(false);
+      if (!response.ok) {
+        throw new Error("Failed to load requests.");
       }
-    }
 
-    fetchRequests();
+      const data: RequestApiItem[] = await response.json();
+      const formatted = data.map(formatRequest);
+
+      setRequests(formatted);
+
+      // Load quotes for every request.
+      const quoteResults = await Promise.all(
+        formatted.map(async (request): Promise<ServiceQuote[]> => {
+          try {
+            const quoteResponse = await fetch(
+              `${API_URL}/api/requests/${request.id}/quotes`
+            );
+
+            if (!quoteResponse.ok) return [];
+
+            const quoteData: QuoteApiItem[] = await quoteResponse.json();
+
+            return quoteData.map((quote) => ({
+              ...quote,
+              requestTitle: request.title,
+              requestId: request.id,
+            }));
+          } catch {
+            return [];
+          }
+        })
+      );
+
+      setQuotes(quoteResults.flat());
+    } catch {
+      setError(
+        "Unable to connect to the server. Please check that the backend is running."
+      );
+    } finally {
+      setLoading(false);
+    }
   }, []);
 
-  // Search and category filtering
+  useEffect(() => {
+    void fetchRequests();
+  }, [fetchRequests]);
+
   const filteredRequests = useMemo(() => {
     return requests.filter((request) => {
       const matchesCategory =
@@ -95,8 +195,51 @@ export default function Home() {
     0
   );
 
-  // Create a request in PostgreSQL
-  async function handleSubmit(e) {
+  async function handleStatusChange(id: number, status: string) {
+    try {
+      setUpdatingId(id);
+      setError("");
+
+      const response = await fetch(
+        `${API_URL}/api/requests/${id}/status`,
+        {
+          method: "PATCH",
+          headers: {
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({
+            status: status.toUpperCase(),
+          }),
+        }
+      );
+
+      const data = await response.json();
+
+      if (!response.ok) {
+        throw new Error(data.message || "Unable to update status.");
+      }
+
+      setRequests((previous) =>
+        previous.map((request) =>
+          request.id === id
+            ? { ...request, status }
+            : request
+        )
+      );
+    } catch (err: unknown) {
+      setError(
+        err instanceof Error
+          ? err.message
+          : "Failed to update status."
+      );
+    } finally {
+      setUpdatingId(null);
+    }
+  }
+
+  async function handleSubmit(
+    e: React.FormEvent<HTMLFormElement>
+  ) {
     e.preventDefault();
     setError("");
 
@@ -111,7 +254,10 @@ export default function Home() {
       return;
     }
 
-    if (Number(form.budget) <= 0 || !Number.isFinite(Number(form.budget))) {
+    if (
+      Number(form.budget) <= 0 ||
+      !Number.isFinite(Number(form.budget))
+    ) {
       setError("Budget must be greater than zero.");
       return;
     }
@@ -137,13 +283,11 @@ export default function Home() {
 
       if (!response.ok) {
         throw new Error(
-          data.errors?.map((item) => item.message).join(", ") ||
+          data.errors?.map((item: { message: string }) => item.message).join(", ") ||
             data.message ||
             "Failed to create request."
         );
       }
-
-      setRequests((prev) => [formatRequest(data.request), ...prev]);
 
       setForm({
         title: "",
@@ -153,25 +297,42 @@ export default function Home() {
         city: "",
       });
 
-      setFilter("All");
-      setSearch("");
       setShowForm(false);
-    } catch (err) {
-      setError(err.message || "Something went wrong.");
+      setActivePage("My Requests");
+
+      await fetchRequests();
+    } catch (err: unknown) {
+      setError(
+        err instanceof Error
+          ? err.message
+          : "Something went wrong."
+      );
     } finally {
       setSubmitting(false);
     }
   }
 
+  const navigation = [
+    { name: "Dashboard" as const, icon: "▦" },
+    { name: "My Requests" as const, icon: "▤" },
+    { name: "Quotes" as const, icon: "◇" },
+  ];
+
+  function statusStyle(status: string) {
+    if (status === "Open") return "bg-green-50 text-green-700";
+    if (status === "Pending") return "bg-amber-50 text-amber-700";
+    return "bg-slate-100 text-slate-600";
+  }
+
   return (
     <div className="min-h-screen bg-[#f7f8fc] text-slate-800 md:flex">
-
       {/* Sidebar */}
       <aside className="w-full bg-[#111827] text-white md:fixed md:inset-y-0 md:left-0 md:flex md:w-64 md:flex-col">
         <div className="flex h-20 items-center gap-3 border-b border-white/10 px-6">
           <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-blue-600 text-xl font-bold">
             G
           </div>
+
           <div>
             <h1 className="text-xl font-bold tracking-tight">
               GetMyServ
@@ -183,204 +344,264 @@ export default function Home() {
         </div>
 
         <nav className="flex gap-2 overflow-x-auto p-4 md:flex-col">
-          <a
-            href="#"
-            className="flex shrink-0 items-center gap-3 rounded-xl bg-blue-600 px-4 py-3 text-sm font-medium"
-          >
-            <span>▦</span> Dashboard
-          </a>
-          <a
-            href="#requests"
-            className="flex shrink-0 items-center gap-3 rounded-xl px-4 py-3 text-sm text-slate-300 hover:bg-white/10"
-          >
-            <span>▤</span> My Requests
-          </a>
-          <a
-            href="#requests"
-            className="flex shrink-0 items-center gap-3 rounded-xl px-4 py-3 text-sm text-slate-300 hover:bg-white/10"
-          >
-            <span>◇</span> Quotes
-          </a>
+          {navigation.map((item) => (
+            <button
+              key={item.name}
+              onClick={() => {
+                setActivePage(item.name);
+                setError("");
+              }}
+              className={`flex shrink-0 items-center gap-3 rounded-xl px-4 py-3 text-left text-sm font-medium transition ${
+                activePage === item.name
+                  ? "bg-blue-600 text-white"
+                  : "text-slate-300 hover:bg-white/10"
+              }`}
+            >
+              <span>{item.icon}</span>
+              {item.name}
+            </button>
+          ))}
         </nav>
 
         <div className="mt-auto hidden border-t border-white/10 p-5 md:block">
           <p className="text-xs text-slate-400">Logged in as</p>
           <p className="mt-1 font-medium">Muhammed Suhail</p>
-          <p className="text-xs text-slate-400">Customer Account</p>
+          <p className="text-xs text-slate-400">
+            Customer Account
+          </p>
         </div>
       </aside>
 
       {/* Main Content */}
       <main className="min-w-0 flex-1 p-4 sm:p-6 md:ml-64 md:p-9">
-
         {/* Header */}
         <header className="mb-8 flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
           <div>
-            <p className="text-sm text-slate-500">Overview</p>
+            <p className="text-sm text-slate-500">
+              GetMyServ / {activePage}
+            </p>
+
             <h2 className="mt-1 text-2xl font-bold text-slate-900 sm:text-3xl">
-              Dashboard
+              {activePage}
             </h2>
+
             <p className="mt-1 text-sm text-slate-500">
-              Manage your service requests in one place.
+              {activePage === "Dashboard"
+                ? "Manage your service requests in one place."
+                : activePage === "My Requests"
+                ? "View and manage all your service requests."
+                : "View quotations received from service providers."}
             </p>
           </div>
 
-          <button
-            onClick={() => {
-              setError("");
-              setShowForm(true);
-            }}
-            className="rounded-xl bg-blue-600 px-5 py-3 text-sm font-semibold text-white shadow-sm transition hover:bg-blue-700"
-          >
-            + Create Request
-          </button>
+          {activePage !== "Quotes" && (
+            <button
+              onClick={() => {
+                setError("");
+                setShowForm(true);
+              }}
+              className="rounded-xl bg-blue-600 px-5 py-3 text-sm font-semibold text-white shadow-sm transition hover:bg-blue-700"
+            >
+              + Create Request
+            </button>
+          )}
         </header>
 
-        {/* Statistics */}
-        <section className="mb-8 grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
-          <StatCard title="Total Requests" value={requests.length} icon="▤" />
+        {/* Dashboard */}
+        {activePage === "Dashboard" && (
+          <>
+            <section className="mb-8 grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
+              <StatCard
+                title="Total Requests"
+                value={requests.length}
+                icon="▤"
+              />
 
-          <StatCard
-            title="Open Requests"
-            value={requests.filter((r) => r.status === "Open").length}
-            icon="◷"
-          />
+              <StatCard
+                title="Open Requests"
+                value={
+                  requests.filter((r) => r.status === "Open").length
+                }
+                icon="◷"
+              />
 
-          <StatCard
-            title="Total Quotes"
-            value={requests.reduce((sum, r) => sum + r.quotes, 0)}
-            icon="◇"
-          />
+              <StatCard
+                title="Total Quotes"
+                value={quotes.length}
+                icon="◇"
+              />
 
-          <StatCard
-            title="Total Budget"
-            value={`AED ${totalBudget.toLocaleString("en-US")}`}
-            icon="د.إ"
-          />
-        </section>
+              <StatCard
+                title="Total Budget"
+                value={`AED ${totalBudget.toLocaleString("en-US")}`}
+                icon="د.إ"
+              />
+            </section>
 
-        {/* Requests */}
-        <section
-          id="requests"
-          className="rounded-2xl border border-slate-200 bg-white shadow-sm"
-        >
-          <div className="flex flex-col justify-between gap-4 border-b border-slate-100 p-5 sm:flex-row sm:items-center">
-            <div>
+            <RequestTable
+              requests={filteredRequests.slice(0, 5)}
+              loading={loading}
+              statusStyle={statusStyle}
+              handleStatusChange={handleStatusChange}
+              updatingId={updatingId}
+              title="Recent Requests"
+              subtitle="Your latest service requests."
+            />
+
+            <div className="mt-5 text-right">
+              <button
+                onClick={() => setActivePage("My Requests")}
+                className="text-sm font-semibold text-blue-600 hover:text-blue-800"
+              >
+                View all requests →
+              </button>
+            </div>
+          </>
+        )}
+
+        {/* My Requests */}
+        {activePage === "My Requests" && (
+          <section className="rounded-2xl border border-slate-200 bg-white shadow-sm">
+            <div className="flex flex-col justify-between gap-4 border-b border-slate-100 p-5 sm:flex-row sm:items-center">
+              <div>
+                <h3 className="text-lg font-bold text-slate-900">
+                  All Requests
+                </h3>
+                <p className="mt-1 text-sm text-slate-500">
+                  Search, filter and update your requests.
+                </p>
+              </div>
+
+              <input
+                type="search"
+                placeholder="Search requests..."
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                className="w-full rounded-xl border border-slate-200 px-4 py-2.5 text-sm outline-none focus:border-blue-500 sm:w-64"
+              />
+            </div>
+
+            <div className="flex gap-2 overflow-x-auto border-b border-slate-100 px-5 py-4">
+              {["All", ...categories].map((category) => (
+                <button
+                  key={category}
+                  onClick={() => setFilter(category)}
+                  className={`shrink-0 rounded-lg px-4 py-2 text-xs font-medium ${
+                    filter === category
+                      ? "bg-blue-600 text-white"
+                      : "bg-slate-100 text-slate-600 hover:bg-slate-200"
+                  }`}
+                >
+                  {category}
+                </button>
+              ))}
+            </div>
+
+            <RequestTable
+              requests={filteredRequests}
+              loading={loading}
+              statusStyle={statusStyle}
+              handleStatusChange={handleStatusChange}
+              updatingId={updatingId}
+              title="My Requests"
+              subtitle=""
+            />
+
+            <div className="border-t border-slate-100 px-5 py-4 text-xs text-slate-500">
+              Showing {filteredRequests.length} of {requests.length} requests
+            </div>
+          </section>
+        )}
+
+        {/* Quotes */}
+        {activePage === "Quotes" && (
+          <section className="rounded-2xl border border-slate-200 bg-white shadow-sm">
+            <div className="border-b border-slate-100 p-5">
               <h3 className="text-lg font-bold text-slate-900">
-                Recent Requests
+                Received Quotes
               </h3>
+
               <p className="mt-1 text-sm text-slate-500">
-                View and manage your service requests.
+                Quotations submitted for your service requests.
               </p>
             </div>
 
-            <input
-              type="search"
-              placeholder="Search requests..."
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              className="w-full rounded-xl border border-slate-200 px-4 py-2.5 text-sm outline-none focus:border-blue-500 sm:w-64"
-            />
-          </div>
+            {loading ? (
+              <p className="p-10 text-center text-slate-500">
+                Loading quotes...
+              </p>
+            ) : quotes.length === 0 ? (
+              <div className="p-12 text-center">
+                <div className="mb-3 text-4xl text-slate-300">
+                  ◇
+                </div>
 
-          {/* Category Filter */}
-          <div className="flex gap-2 overflow-x-auto border-b border-slate-100 px-5 py-4">
-            {["All", ...categories].map((category) => (
-              <button
-                key={category}
-                onClick={() => setFilter(category)}
-                className={`shrink-0 rounded-lg px-4 py-2 text-xs font-medium transition ${
-                  filter === category
-                    ? "bg-blue-600 text-white"
-                    : "bg-slate-100 text-slate-600 hover:bg-slate-200"
-                }`}
-              >
-                {category}
-              </button>
-            ))}
-          </div>
+                <h3 className="font-semibold text-slate-800">
+                  No quotes yet
+                </h3>
 
-          {/* Table */}
-          <div className="overflow-x-auto">
-            <table className="w-full min-w-[750px] text-left text-sm">
-              <thead className="bg-slate-50 text-xs uppercase tracking-wide text-slate-500">
-                <tr>
-                  <th className="px-6 py-4">Request</th>
-                  <th className="px-6 py-4">Category</th>
-                  <th className="px-6 py-4">Budget</th>
-                  <th className="px-6 py-4">City</th>
-                  <th className="px-6 py-4">Quotes</th>
-                  <th className="px-6 py-4">Status</th>
-                </tr>
-              </thead>
+                <p className="mt-2 text-sm text-slate-500">
+                  Quotes from service providers will appear here.
+                </p>
+              </div>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full min-w-[650px] text-left text-sm">
+                  <thead className="bg-slate-50 text-xs uppercase text-slate-500">
+                    <tr>
+                      <th className="px-6 py-4">Provider</th>
+                      <th className="px-6 py-4">Request</th>
+                      <th className="px-6 py-4">Amount</th>
+                      <th className="px-6 py-4">Message</th>
+                      <th className="px-6 py-4">Date</th>
+                    </tr>
+                  </thead>
 
-              <tbody className="divide-y divide-slate-100">
-                {loading ? (
-                  <tr>
-                    <td colSpan={6} className="px-6 py-12 text-center text-slate-500">
-                      Loading requests...
-                    </td>
-                  </tr>
-                ) : (
-                  <>
-                    {filteredRequests.map((request) => (
+                  <tbody className="divide-y divide-slate-100">
+                    {quotes.map((quote) => (
                       <tr
-                        key={request.id}
-                        className="transition hover:bg-slate-50"
+                        key={quote.id}
+                        className="hover:bg-slate-50"
                       >
-                        <td className="px-6 py-5 font-semibold text-slate-800">
-                          {request.title}
+                        <td className="px-6 py-5 font-semibold">
+                          {quote.provider}
                         </td>
-                        <td className="px-6 py-5 text-slate-600">
-                          {request.category}
-                        </td>
-                        <td className="px-6 py-5 font-medium">
-                          AED {request.budget.toLocaleString("en-US")}
-                        </td>
-                        <td className="px-6 py-5 text-slate-600">
-                          {request.city}
-                        </td>
+
                         <td className="px-6 py-5">
-                          <span className="rounded-lg bg-blue-50 px-3 py-1.5 font-semibold text-blue-700">
-                            {request.quotes}
-                          </span>
+                          {quote.requestTitle}
                         </td>
-                        <td className="px-6 py-5">
-                          <span
-                            className={`rounded-full px-3 py-1.5 text-xs font-semibold ${
-                              request.status === "Open"
-                                ? "bg-green-50 text-green-700"
-                                : "bg-amber-50 text-amber-700"
-                            }`}
-                          >
-                            {request.status}
-                          </span>
+
+                        <td className="px-6 py-5 font-semibold">
+                          AED{" "}
+                          {Number(quote.amount).toLocaleString("en-US")}
+                        </td>
+
+                        <td className="px-6 py-5 text-slate-600">
+                          {quote.message || "—"}
+                        </td>
+
+                        <td className="px-6 py-5 text-slate-500">
+                          {new Date(
+                            quote.createdAt
+                          ).toLocaleDateString()}
                         </td>
                       </tr>
                     ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </section>
+        )}
 
-                    {filteredRequests.length === 0 && (
-                      <tr>
-                        <td
-                          colSpan={6}
-                          className="px-6 py-12 text-center text-slate-500"
-                        >
-                          No requests found.
-                        </td>
-                      </tr>
-                    )}
-                  </>
-                )}
-              </tbody>
-            </table>
-          </div>
+        {/* Error Message */}
+        {error && (
+          <p className="mt-4 rounded-lg bg-red-50 p-3 text-sm text-red-600">
+            {error}
+          </p>
+        )}
 
-          <div className="border-t border-slate-100 px-5 py-4 text-xs text-slate-500">
-            Showing {filteredRequests.length} of {requests.length} requests
-          </div>
-        </section>
-
-        {/* Add Request Modal */}
+        {/* Create Request Modal */}
         {showForm && (
           <div className="fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-slate-950/50 p-4">
             <div className="w-full max-w-lg rounded-2xl bg-white p-6 shadow-2xl">
@@ -389,6 +610,7 @@ export default function Home() {
                   <h3 className="text-xl font-bold text-slate-900">
                     Create a Request
                   </h3>
+
                   <p className="mt-1 text-sm text-slate-500">
                     Enter your service requirements.
                   </p>
@@ -411,6 +633,7 @@ export default function Home() {
                   <label className="mb-2 block text-sm font-medium">
                     Request Title
                   </label>
+
                   <input
                     type="text"
                     required
@@ -428,6 +651,7 @@ export default function Home() {
                   <label className="mb-2 block text-sm font-medium">
                     Description
                   </label>
+
                   <textarea
                     required
                     minLength={10}
@@ -445,6 +669,7 @@ export default function Home() {
                   <label className="mb-2 block text-sm font-medium">
                     Category
                   </label>
+
                   <select
                     value={form.category}
                     onChange={(e) =>
@@ -464,6 +689,7 @@ export default function Home() {
                   <label className="mb-2 block text-sm font-medium">
                     Budget (AED)
                   </label>
+
                   <input
                     type="number"
                     required
@@ -482,6 +708,7 @@ export default function Home() {
                   <label className="mb-2 block text-sm font-medium">
                     City
                   </label>
+
                   <input
                     type="text"
                     required
@@ -516,7 +743,7 @@ export default function Home() {
                   <button
                     type="submit"
                     disabled={submitting}
-                    className="flex-1 rounded-xl bg-blue-600 px-4 py-3 text-sm font-semibold text-white hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-60"
+                    className="flex-1 rounded-xl bg-blue-600 px-4 py-3 text-sm font-semibold text-white hover:bg-blue-700 disabled:opacity-60"
                   >
                     {submitting ? "Creating..." : "Create Request"}
                   </button>
@@ -524,12 +751,6 @@ export default function Home() {
               </form>
             </div>
           </div>
-        )}
-
-        {error && !showForm && (
-          <p className="mt-4 rounded-lg bg-red-50 p-3 text-sm text-red-600">
-            {error}
-          </p>
         )}
 
         <footer className="mt-8 text-center text-xs text-slate-400">
@@ -540,15 +761,131 @@ export default function Home() {
   );
 }
 
-function StatCard({ title, value, icon }) {
+function RequestTable({
+  requests,
+  loading,
+  statusStyle,
+  handleStatusChange,
+  updatingId,
+  title,
+  subtitle,
+}: RequestTableProps) {
+  return (
+    <section className="rounded-2xl border border-slate-200 bg-white shadow-sm">
+      <div className="border-b border-slate-100 p-5">
+        <h3 className="text-lg font-bold text-slate-900">
+          {title}
+        </h3>
+
+        {subtitle && (
+          <p className="mt-1 text-sm text-slate-500">
+            {subtitle}
+          </p>
+        )}
+      </div>
+
+      <div className="overflow-x-auto">
+        <table className="w-full min-w-[850px] text-left text-sm">
+          <thead className="bg-slate-50 text-xs uppercase tracking-wide text-slate-500">
+            <tr>
+              <th className="px-6 py-4">Request</th>
+              <th className="px-6 py-4">Category</th>
+              <th className="px-6 py-4">Budget</th>
+              <th className="px-6 py-4">City</th>
+              <th className="px-6 py-4">Quotes</th>
+              <th className="px-6 py-4">Status</th>
+            </tr>
+          </thead>
+
+          <tbody className="divide-y divide-slate-100">
+            {loading ? (
+              <tr>
+                <td
+                  colSpan={6}
+                  className="px-6 py-12 text-center text-slate-500"
+                >
+                  Loading requests...
+                </td>
+              </tr>
+            ) : requests.length === 0 ? (
+              <tr>
+                <td
+                  colSpan={6}
+                  className="px-6 py-12 text-center text-slate-500"
+                >
+                  No requests found.
+                </td>
+              </tr>
+            ) : (
+              requests.map((request) => (
+                <tr
+                  key={request.id}
+                  className="transition hover:bg-slate-50"
+                >
+                  <td className="px-6 py-5 font-semibold text-slate-800">
+                    {request.title}
+                  </td>
+
+                  <td className="px-6 py-5 text-slate-600">
+                    {request.category}
+                  </td>
+
+                  <td className="px-6 py-5 font-medium">
+                    AED {request.budget.toLocaleString("en-US")}
+                  </td>
+
+                  <td className="px-6 py-5 text-slate-600">
+                    {request.city}
+                  </td>
+
+                  <td className="px-6 py-5">
+                    <span className="rounded-lg bg-blue-50 px-3 py-1.5 font-semibold text-blue-700">
+                      {request.quotes}
+                    </span>
+                  </td>
+
+                  <td className="px-6 py-5">
+                    <select
+                      value={request.status}
+                      disabled={updatingId === request.id}
+                      onChange={(e) =>
+                        handleStatusChange(
+                          request.id,
+                          e.target.value
+                        )
+                      }
+                      className={`rounded-full border-0 px-3 py-2 text-xs font-semibold outline-none ${statusStyle(
+                        request.status
+                      )}`}
+                    >
+                      <option value="Open">Open</option>
+                      <option value="Pending">Pending</option>
+                      <option value="Closed">Closed</option>
+                    </select>
+                  </td>
+                </tr>
+              ))
+            )}
+          </tbody>
+        </table>
+      </div>
+    </section>
+  );
+}
+
+function StatCard({ title, value, icon }: StatCardProps) {
   return (
     <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
       <div className="flex items-center justify-between">
-        <p className="text-sm font-medium text-slate-500">{title}</p>
+        <p className="text-sm font-medium text-slate-500">
+          {title}
+        </p>
+
         <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-blue-50 text-lg font-bold text-blue-600">
           {icon}
         </span>
       </div>
+
       <h3 className="mt-4 text-2xl font-bold text-slate-900">
         {value}
       </h3>

@@ -32,6 +32,10 @@ const quoteSchema = z.object({
   message: z.string().trim().optional(),
 });
 
+const statusSchema = z.object({
+  status: z.enum(["OPEN", "PENDING", "CLOSED"]),
+});
+
 // ================================
 // HEALTH CHECK
 // ================================
@@ -49,17 +53,20 @@ app.get("/", (req, res) => {
 
 app.get("/api/requests", async (req, res) => {
   try {
-    const { category } = req.query;
+    const { category, status } = req.query;
 
     const requests = await prisma.request.findMany({
-      where: category
-        ? {
-            category: {
-              equals: String(category),
-              mode: "insensitive",
-            },
-          }
-        : {},
+      where: {
+        ...(category && {
+          category: {
+            equals: String(category),
+            mode: "insensitive",
+          },
+        }),
+        ...(status && {
+          status: String(status).toUpperCase(),
+        }),
+      },
       include: {
         _count: {
           select: { quotes: true },
@@ -107,6 +114,59 @@ app.post("/api/requests", async (req, res) => {
     console.error("Create request error:", error);
     res.status(500).json({
       message: "Failed to create request",
+    });
+  }
+});
+
+// ================================
+// UPDATE REQUEST STATUS
+// ================================
+
+app.patch("/api/requests/:requestId/status", async (req, res) => {
+  try {
+    const requestId = Number(req.params.requestId);
+
+    if (!Number.isInteger(requestId) || requestId <= 0) {
+      return res.status(400).json({
+        message: "Invalid request ID",
+      });
+    }
+
+    const result = statusSchema.safeParse(req.body);
+
+    if (!result.success) {
+      return res.status(400).json({
+        message: "Invalid status",
+        errors: result.error.issues.map((issue) => ({
+          field: issue.path.join("."),
+          message: issue.message,
+        })),
+      });
+    }
+
+    const existingRequest = await prisma.request.findUnique({
+      where: { id: requestId },
+    });
+
+    if (!existingRequest) {
+      return res.status(404).json({
+        message: "Request not found",
+      });
+    }
+
+    const updatedRequest = await prisma.request.update({
+      where: { id: requestId },
+      data: { status: result.data.status },
+    });
+
+    res.json({
+      message: "Request status updated successfully",
+      request: updatedRequest,
+    });
+  } catch (error) {
+    console.error("Update status error:", error);
+    res.status(500).json({
+      message: "Failed to update request status",
     });
   }
 });
